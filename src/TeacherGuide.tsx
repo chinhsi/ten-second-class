@@ -112,6 +112,13 @@ export function TeacherGuide({ lang }: { lang: Lang }) {
   ];
   const faq = [
     [
+      t("Student ID has already joined", "學號已加入，換瀏覽器進不去？"),
+      t(
+        "Try the original browser first. If it is unavailable, check the student's identity, then choose Recover login beside their name in the class list. Send the recovery link privately to that student; it works once within 15 minutes. Creating a replacement link invalidates the previous link. Saved recordings and results are kept. The old browser loses access only after recovery succeeds. Unsent recordings on the old device are not transferred.",
+        "先試原本的瀏覽器。若無法使用，老師核對學生身分後，在該課堂名單的姓名下按「恢復登入」，將連結私下交給該學生。連結 15 分鐘內限用一次，重新產生會令上一條失效。已儲存的錄音與成績保留，成功恢復後舊瀏覽器才會失效；舊裝置尚未上傳的錄音不會轉移。",
+      ),
+    ],
+    [
       t("Students cannot record", "學生無法錄音"),
       t(
         "Check that the class is enabled and a question is open. Allow microphone access in the browser. If a messaging app’s built-in browser has trouble, open the link in Safari or Chrome. Test one recording on the actual device before class.",

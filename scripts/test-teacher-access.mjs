@@ -24,6 +24,11 @@ const rows = {
     rb: { question_id: "qb" },
     rlegacy: { question_id: "qlegacy" },
   },
+  ts_members: {
+    ma: { class_id: "a" },
+    mb: { class_id: "b" },
+    mlegacy: { class_id: "legacy" },
+  },
 };
 const db = {
   from: (table) => ({
@@ -45,7 +50,12 @@ for (const action of teacherActions.filter(
   ]) {
     const body = {
       classId: suffix,
-      id: ["audio", "retry"].includes(action) ? `r${suffix}` : `q${suffix}`,
+      id:
+        action === "issue_member_recovery"
+          ? `m${suffix}`
+          : ["audio", "retry"].includes(action)
+            ? `r${suffix}`
+            : `q${suffix}`,
     };
     for (const teacher of ["A", "B", null]) {
       assert.equal(
@@ -78,4 +88,12 @@ assert.equal(
 assert.equal(await allow(db, "dashboard", {}, "A"), false);
 assert.equal(await allow(db, "summarize", { id: "missing" }, "A"), false);
 assert.equal(await allow(db, "unknown", {}, "A"), false);
-console.log(`${count + 9} teacher access checks passed`);
+assert.equal(
+  await allow(db, "issue_member_recovery", { id: "mb", classId: "a" }, "A"),
+  false,
+);
+assert.equal(
+  await allow(db, "issue_member_recovery", { id: "missing" }, null),
+  false,
+);
+console.log(`${count + 11} teacher access checks passed`);

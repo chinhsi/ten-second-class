@@ -295,6 +295,17 @@ Deno.serve(async (req) => {
         ),
       );
     }
+    if (action === "issue_member_recovery") {
+      const recovery = crypto.randomUUID().replaceAll("-", "") +
+        crypto.randomUUID().replaceAll("-", "");
+      const issued = check(await db.rpc("ts_issue_member_recovery", {
+        target: str(b.id, 40),
+        teacher: teacherId,
+        recovery: await hash(recovery),
+      }));
+      if (!issued.length) throw Error("無法恢復登入，請確認課堂尚未結束。 / Recovery unavailable; check that the class has not ended.");
+      return reply({ recovery, code: issued[0].code, expiresAt: issued[0].expires_at });
+    }
     if (action === "delete_class") {
       const id = str(b.classId, 40);
       if (!/^[a-f0-9-]{36}$/.test(id)) throw Error("課堂資料不正確");
@@ -713,6 +724,27 @@ Deno.serve(async (req) => {
       );
     if (action === "peek")
       return reply({ title: cls.title, status: cls.status });
+    if (action === "recover_member") {
+      if (cls.status === "ended") throw Error("課堂已結束 / Class has ended");
+      const recovery = str(b.recovery, 64);
+      const token = str(b.token, 100);
+      if (!/^[a-f0-9]{64}$/.test(recovery) || token.length < 32)
+        throw Error("恢復連結無效，請向老師索取新連結。 / Invalid recovery link; ask your teacher for a new one.");
+      const token_hash = await hash(token);
+      const restored = check(await db.rpc("ts_recover_member", {
+        classroom: cls.id,
+        recovery: await hash(recovery),
+        new_token_hash: token_hash,
+      }));
+      if (restored.length) return reply(restored[0]);
+      // A response may be lost after the atomic update. Only the browser already
+      // holding the restored credential may retry successfully.
+      const existing = check(await db.from("ts_members")
+        .select("id,name,student_id").eq("class_id", cls.id)
+        .eq("token_hash", token_hash).maybeSingle());
+      if (existing) return reply(existing);
+      return reply({ error: "恢復連結已失效或已使用，請向老師索取新連結。 / Recovery link expired or used; ask your teacher for a new one." }, 403);
+    }
     if (action === "join") {
       if (cls.status === "ended") throw Error("課堂已結束");
       const token = str(b.token, 100);
@@ -738,7 +770,7 @@ Deno.serve(async (req) => {
         .select("id,name,student_id")
         .single();
       if (member.error?.code === "23505")
-        throw Error("此學號已加入，請使用原本的瀏覽器");
+        return reply({ code: "RECOVERY_REQUIRED", error: "此學號已加入。請用原本的瀏覽器，或請老師在名單中按「恢復登入」，取得一次性連結。 / This student ID has already joined. Use the original browser or ask your teacher for a recovery link." }, 409);
       return reply(check(member));
     }
     const member = check(

@@ -102,6 +102,7 @@ function App() {
     return () => removeEventListener("hashchange", f);
   }, []);
   const code = new URLSearchParams(hash.slice(1)).get("join");
+  const recovery = new URLSearchParams(hash.slice(1)).get("recover");
   const guide = hash === "#guide";
   function changeLanguage(next: "en" | "zh") {
     setLang(next);
@@ -150,7 +151,7 @@ function App() {
       {guide ? (
         <TeacherGuide lang={lang} />
       ) : code ? (
-        <Student code={code} lang={lang} />
+        <Student key={code} code={code} recovery={recovery} lang={lang} />
       ) : (
         <Teacher lang={lang} />
       )}
@@ -193,6 +194,13 @@ function Teacher({ lang }: { lang: "en" | "zh" }) {
   const [selected, setSelected] = useState("");
   const [audio, setAudio] = useState("");
   const [tab, setTab] = useState("all");
+  const [recoveryLink, setRecoveryLink] = useState<{
+    classId: string;
+    name: string;
+    url: string;
+    expiresAt: string;
+  } | null>(null);
+  useEffect(() => setRecoveryLink(null), [cls?.id, logged]);
   const call = (a: string, b: any = {}) => api(a, { owner, ...b });
   const refreshVersion = useRef(0);
   const activeClass = useRef<string | undefined>(undefined);
@@ -1056,6 +1064,40 @@ function Teacher({ lang }: { lang: "en" | "zh" }) {
                   }
                 />
               )}
+              {recoveryLink && recoveryLink.classId === cls.id && (
+                <section
+                  className="card"
+                  aria-label={t("Student login recovery", "學生登入恢復")}
+                >
+                  <h3>
+                    {t("Recovery link for", "恢復登入：")} {recoveryLink.name}
+                  </h3>
+                  <p>
+                    {t(
+                      "Send this link privately to this student after checking their identity. It works once within 15 minutes. Their saved recordings and results are kept; the old browser loses access after recovery. Do not project this link.",
+                      "核對身分後，將連結私下交給這位學生。15 分鐘內限用一次；成功恢復後，舊瀏覽器將無法繼續登入，已儲存的錄音與成績保留。請勿投影此連結。",
+                    )}
+                  </p>
+                  <label>
+                    {t("Recovery link", "恢復連結")}
+                    <input
+                      readOnly
+                      value={recoveryLink.url}
+                      onFocus={(e) => e.target.select()}
+                    />
+                  </label>
+                  <small>
+                    {t("Expires", "有效至")}{" "}
+                    {new Date(recoveryLink.expiresAt).toLocaleTimeString()}
+                  </small>
+                  <button
+                    className="quiet"
+                    onClick={() => setRecoveryLink(null)}
+                  >
+                    {t("Hide link", "隱藏連結")}
+                  </button>
+                </section>
+              )}
               <div className="table-wrap">
                 <table className="responses-table" role="table">
                   <thead role="rowgroup">
@@ -1092,6 +1134,34 @@ function Teacher({ lang }: { lang: "en" | "zh" }) {
                               </span>
                               <strong>{m.name}</strong>
                               <small>{m.student_id}</small>
+                              <button
+                                type="button"
+                                className="quiet"
+                                disabled={busy || cls.status === "ended"}
+                                onClick={() =>
+                                  run(async () => {
+                                    setRecoveryLink(null);
+                                    const classId = cls.id;
+                                    const issued = await call(
+                                      "issue_member_recovery",
+                                      { id: m.id },
+                                    );
+                                    if (activeClass.current !== classId) return;
+                                    const params = new URLSearchParams({
+                                      join: issued.code,
+                                      recover: issued.recovery,
+                                    });
+                                    setRecoveryLink({
+                                      classId,
+                                      name: `${m.name} (${m.student_id})`,
+                                      url: `${location.origin}${location.pathname}#${params}`,
+                                      expiresAt: issued.expiresAt,
+                                    });
+                                  })
+                                }
+                              >
+                                {t("Recover login", "恢復登入")}
+                              </button>
                             </td>
                             <td role="cell">
                               <span className="mobile-field-label">
@@ -1212,7 +1282,15 @@ function Teacher({ lang }: { lang: "en" | "zh" }) {
     </main>
   );
 }
-function Student({ code, lang }: { code: string; lang: "en" | "zh" }) {
+function Student({
+  code,
+  recovery,
+  lang,
+}: {
+  code: string;
+  recovery: string | null;
+  lang: "en" | "zh";
+}) {
   const t = (en: string, zh: string) => tx(lang, en, zh);
   const [token] = useState(() => {
     const k = "ts-token-" + code;
@@ -1264,12 +1342,12 @@ function Student({ code, lang }: { code: string; lang: "en" | "zh" }) {
   const studentPolling = useRef(state);
   studentPolling.current = state;
   useEffect(() => {
-    if (!joined) return;
+    if (!joined || recovery) return;
     return startVisiblePolling(
       () => refresh().catch((e) => setError(e.message)),
       () => studentPollDelay(studentPolling.current),
     );
-  }, [joined, code]);
+  }, [joined, code, recovery]);
   const q = selectRecordingQuestion(
     state,
     recordingQuestion,
@@ -1285,7 +1363,7 @@ function Student({ code, lang }: { code: string; lang: "en" | "zh" }) {
           {error}
         </p>
       )}
-      {!joined ? (
+      {!joined || recovery ? (
         <form
           className="card"
           onSubmit={async (e) => {
@@ -1293,7 +1371,15 @@ function Student({ code, lang }: { code: string; lang: "en" | "zh" }) {
             setBusy(true);
             setError("");
             try {
-              await call("join", { name, studentId: id });
+              if (recovery) {
+                await call("recover_member", { recovery });
+                history.replaceState(
+                  null,
+                  "",
+                  `${location.pathname}${location.search}#${new URLSearchParams({ join: code })}`,
+                );
+                dispatchEvent(new HashChangeEvent("hashchange"));
+              } else await call("join", { name, studentId: id });
               localStorage.setItem("ts-joined-" + code, "yes");
               setJoined(true);
             } catch (e) {
@@ -1303,26 +1389,41 @@ function Student({ code, lang }: { code: string; lang: "en" | "zh" }) {
             }
           }}
         >
-          <h2>{t("Get ready to speak", "準備說一句")}</h2>
-          <label>
-            {t("Name", "姓名")}
-            <input
-              required
-              maxLength={60}
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              autoComplete="name"
-            />
-          </label>
-          <label>
-            {t("Student ID", "學號")}
-            <input
-              required
-              maxLength={60}
-              value={id}
-              onChange={(e) => setId(e.target.value)}
-            />
-          </label>
+          <h2>
+            {recovery
+              ? t("Restore your login", "恢復你的登入")
+              : t("Get ready to speak", "準備說一句")}
+          </h2>
+          {recovery ? (
+            <p>
+              {t(
+                "Use this link only if your teacher gave it to you. Your saved recordings and results will be restored in this browser. The old browser will lose access.",
+                "請確認這是老師交給你的連結。恢復後，你可以在這個瀏覽器接續原有的錄音與成績，舊瀏覽器將無法繼續登入。",
+              )}
+            </p>
+          ) : (
+            <>
+              <label>
+                {t("Name", "姓名")}
+                <input
+                  required
+                  maxLength={60}
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  autoComplete="name"
+                />
+              </label>
+              <label>
+                {t("Student ID", "學號")}
+                <input
+                  required
+                  maxLength={60}
+                  value={id}
+                  onChange={(e) => setId(e.target.value)}
+                />
+              </label>
+            </>
+          )}
           <p className="muted">
             {t(
               "Your recording is assessed by AI. Your teacher can review it; other students cannot see it.",
@@ -1330,7 +1431,9 @@ function Student({ code, lang }: { code: string; lang: "en" | "zh" }) {
             )}
           </p>
           <button disabled={busy || !info || info.status === "ended"}>
-            {t("Join class", "加入課堂")}
+            {recovery
+              ? t("Restore login", "恢復登入")
+              : t("Join class", "加入課堂")}
           </button>
         </form>
       ) : (

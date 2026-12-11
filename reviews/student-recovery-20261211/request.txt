@@ -1,0 +1,687 @@
+獨立安全 code review。不要使用工具、讀檔、寫檔或規劃。只審查以下材料。目標：教師核對身分後發15分鐘一次性恢復連結，學生換瀏覽器時旋轉憑證，原member和錄音成績不變。請最多列3項有具體觸發條件的問題，附位置、影響、安全修法；沒有確認問題就明說。未涵蓋部分列限制。繁體中文報告。DB RPC只給service_role執行，現有ts_members對anon/authenticated無表權限且有RLS。恢復憑證為兩個隨機UUID去除hyphen，資料庫只存SHA256。HTTP恢復重試fallback僅可傳回已持有自己token的member。教師admin只管理teacher_id=null課堂。全域hash路由無第三方分析碼。
+
+--- src/main.tsx (before)
++++ src/main.tsx
+@@ -93,24 +93,25 @@
+   lang === "zh" ? zh : en;
+ function App() {
+   const [hash, setHash] = useState(location.hash);
+   const [lang, setLang] = useState<"en" | "zh">(
+     () => (localStorage.getItem("ts-language") as "en" | "zh") || "en",
+   );
+   useEffect(() => {
+     const f = () => setHash(location.hash);
+     addEventListener("hashchange", f);
+     return () => removeEventListener("hashchange", f);
+   }, []);
+   const code = new URLSearchParams(hash.slice(1)).get("join");
++  const recovery = new URLSearchParams(hash.slice(1)).get("recover");
+   const guide = hash === "#guide";
+   function changeLanguage(next: "en" | "zh") {
+     setLang(next);
+     localStorage.setItem("ts-language", next);
+   }
+   return (
+     <>
+       <header>
+         <a href="#">◉ {tx(lang, "Ten-Second Class", "十秒課堂")}</a>
+         <span>
+           {tx(
+             lang,
+@@ -141,25 +142,25 @@
+           </button>
+           <button
+             className={lang === "zh" ? "selected" : ""}
+             onClick={() => changeLanguage("zh")}
+           >
+             中文
+           </button>
+         </div>
+       </header>
+       {guide ? (
+         <TeacherGuide lang={lang} />
+       ) : code ? (
+-        <Student code={code} lang={lang} />
++        <Student key={code} code={code} recovery={recovery} lang={lang} />
+       ) : (
+         <Teacher lang={lang} />
+       )}
+       <footer>
+         {tx(
+           lang,
+           "10 or 20 seconds · 2 minutes for enabled accounts · AI results for teacher review",
+           "10／20 秒・指定帳號可用 2 分鐘・AI 初步判讀供老師覆核",
+         )}
+       </footer>
+     </>
+   );
+@@ -184,24 +185,31 @@
+   const [busy, setBusy] = useState(false);
+   const [title, setTitle] = useState("");
+   const [prompt, setPrompt] = useState("");
+   const [rubric, setRubric] = useState("");
+   const [mode, setMode] = useState("answer");
+   const [responseLanguage, setResponseLanguage] = useState("auto");
+   const [feedbackEnabled, setFeedbackEnabled] = useState(true);
+   const [maxSeconds, setMaxSeconds] = useState(10);
+   const [editing, setEditing] = useState<string | null>(null);
+   const [selected, setSelected] = useState("");
+   const [audio, setAudio] = useState("");
+   const [tab, setTab] = useState("all");
++  const [recoveryLink, setRecoveryLink] = useState<{
++    classId: string;
++    name: string;
++    url: string;
++    expiresAt: string;
++  } | null>(null);
++  useEffect(() => setRecoveryLink(null), [cls?.id, logged]);
+   const call = (a: string, b: any = {}) => api(a, { owner, ...b });
+   const refreshVersion = useRef(0);
+   const activeClass = useRef<string | undefined>(undefined);
+   async function refresh(id = activeClass.current) {
+     const version = ++refreshVersion.current;
+     activeClass.current = id;
+     const cs = await call("classes");
+     const dashboard = id ? await call("dashboard", { classId: id }) : null;
+     if (version !== refreshVersion.current) return;
+     setClasses(cs);
+     setError("");
+     if (id) {
+@@ -1047,24 +1055,58 @@
+               {audio && (
+                 <audio
+                   controls
+                   autoPlay
+                   src={audio}
+                   onError={() =>
+                     setError(
+                       "The playback link expired. Click Play again to request a new link.",
+                     )
+                   }
+                 />
+               )}
++              {recoveryLink && recoveryLink.classId === cls.id && (
++                <section
++                  className="card"
++                  aria-label={t("Student login recovery", "學生登入恢復")}
++                >
++                  <h3>
++                    {t("Recovery link for", "恢復登入：")} {recoveryLink.name}
++                  </h3>
++                  <p>
++                    {t(
++                      "Send this link privately to this student after checking their identity. It works once within 15 minutes. Their saved recordings and results are kept; the old browser loses access after recovery. Do not project this link.",
++                      "核對身分後，將連結私下交給這位學生。15 分鐘內限用一次；成功恢復後，舊瀏覽器將無法繼續登入，已儲存的錄音與成績保留。請勿投影此連結。",
++                    )}
++                  </p>
++                  <label>
++                    {t("Recovery link", "恢復連結")}
++                    <input
++                      readOnly
++                      value={recoveryLink.url}
++                      onFocus={(e) => e.target.select()}
++                    />
++                  </label>
++                  <small>
++                    {t("Expires", "有效至")}{" "}
++                    {new Date(recoveryLink.expiresAt).toLocaleTimeString()}
++                  </small>
++                  <button
++                    className="quiet"
++                    onClick={() => setRecoveryLink(null)}
++                  >
++                    {t("Hide link", "隱藏連結")}
++                  </button>
++                </section>
++              )}
+               <div className="table-wrap">
+                 <table className="responses-table" role="table">
+                   <thead role="rowgroup">
+                     <tr>
+                       <th>{t("Student", "學生")}</th>
+                       <th>{t("Status", "狀態")}</th>
+                       <th>{t("Score", "分數")}</th>
+                       <th>{t("Feedback and transcript", "回饋與原話")}</th>
+                       <th>{t("Audio", "錄音")}</th>
+                     </tr>
+                   </thead>
+                   <tbody role="rowgroup">
+@@ -1083,24 +1125,52 @@
+                       .map((m: any) => {
+                         const r = responses.find(
+                           (r: any) => r.member_id === m.id,
+                         );
+                         return (
+                           <tr key={m.id} role="row">
+                             <td role="cell">
+                               <span className="mobile-field-label">
+                                 {t("Student", "學生")}
+                               </span>
+                               <strong>{m.name}</strong>
+                               <small>{m.student_id}</small>
++                              <button
++                                type="button"
++                                className="quiet"
++                                disabled={busy || cls.status === "ended"}
++                                onClick={() =>
++                                  run(async () => {
++                                    setRecoveryLink(null);
++                                    const classId = cls.id;
++                                    const issued = await call(
++                                      "issue_member_recovery",
++                                      { id: m.id },
++                                    );
++                                    if (activeClass.current !== classId) return;
++                                    const params = new URLSearchParams({
++                                      join: issued.code,
++                                      recover: issued.recovery,
++                                    });
++                                    setRecoveryLink({
++                                      classId,
++                                      name: `${m.name} (${m.student_id})`,
++                                      url: `${location.origin}${location.pathname}#${params}`,
++                                      expiresAt: issued.expiresAt,
++                                    });
++                                  })
++                                }
++                              >
++                                {t("Recover login", "恢復登入")}
++                              </button>
+                             </td>
+                             <td role="cell">
+                               <span className="mobile-field-label">
+                                 {t("Status", "狀態")}
+                               </span>
+                               <span
+                                 className={
+                                   "pill " +
+                                   (r?.result?.level || r?.status || "")
+                                 }
+                               >
+                                 {r?.result?.level
+@@ -1203,25 +1273,33 @@
+               {!d.members.length && (
+                 <p className="empty">
+                   Students will appear here after joining.
+                 </p>
+               )}
+             </section>
+           </>
+         )}
+       </section>
+     </main>
+   );
+ }
+-function Student({ code, lang }: { code: string; lang: "en" | "zh" }) {
++function Student({
++  code,
++  recovery,
++  lang,
++}: {
++  code: string;
++  recovery: string | null;
++  lang: "en" | "zh";
++}) {
+   const t = (en: string, zh: string) => tx(lang, en, zh);
+   const [token] = useState(() => {
+     const k = "ts-token-" + code;
+     let t = localStorage.getItem(k);
+     if (!t) {
+       t = crypto.randomUUID() + crypto.randomUUID();
+       localStorage.setItem(k, t);
+     }
+     return t;
+   });
+   const [name, setName] = useState("");
+   const [id, setId] = useState("");
+@@ -1255,91 +1333,116 @@
+       }
+       throw e;
+     }
+   };
+   useEffect(() => {
+     call("peek")
+       .then(setInfo)
+       .catch((e) => setError(e.message));
+   }, [code]);
+   const studentPolling = useRef(state);
+   studentPolling.current = state;
+   useEffect(() => {
+-    if (!joined) return;
++    if (!joined || recovery) return;
+     return startVisiblePolling(
+       () => refresh().catch((e) => setError(e.message)),
+       () => studentPollDelay(studentPolling.current),
+     );
+-  }, [joined, code]);
++  }, [joined, code, recovery]);
+   const q = selectRecordingQuestion(
+     state,
+     recordingQuestion,
+     pendingIds,
+     savedRecording,
+   );
+   return (
+     <main className="student">
+       <div className="eyebrow">YOUR VOICE MATTERS</div>
+       <h1>{state?.class.title || info?.title || "Join class"}</h1>
+       {error && (
+         <p role="alert" className="error">
+           {error}
+         </p>
+       )}
+-      {!joined ? (
++      {!joined || recovery ? (
+         <form
+           className="card"
+           onSubmit={async (e) => {
+             e.preventDefault();
+             setBusy(true);
+             setError("");
+             try {
+-              await call("join", { name, studentId: id });
++              if (recovery) {
++                await call("recover_member", { recovery });
++                history.replaceState(
++                  null,
++                  "",
++                  `${location.pathname}${location.search}#${new URLSearchParams({ join: code })}`,
++                );
++                dispatchEvent(new HashChangeEvent("hashchange"));
++              } else await call("join", { name, studentId: id });
+               localStorage.setItem("ts-joined-" + code, "yes");
+               setJoined(true);
+             } catch (e) {
+               setError((e as Error).message);
+             } finally {
+               setBusy(false);
+             }
+           }}
+         >
+-          <h2>{t("Get ready to speak", "準備說一句")}</h2>
+-          <label>
+-            {t("Name", "姓名")}
+-            <input
+-              required
+-              maxLength={60}
+-              value={name}
+-              onChange={(e) => setName(e.target.value)}
+-              autoComplete="name"
+-            />
+-          </label>
+-          <label>
+-            {t("Student ID", "學號")}
+-            <input
+-              required
+-              maxLength={60}
+-              value={id}
+-              onChange={(e) => setId(e.target.value)}
+-            />
+-          </label>
++          <h2>
++            {recovery
++              ? t("Restore your login", "恢復你的登入")
++              : t("Get ready to speak", "準備說一句")}
++          </h2>
++          {recovery ? (
++            <p>
++              {t(
++                "Use this link only if your teacher gave it to you. Your saved recordings and results will be restored in this browser. The old browser will lose access.",
++                "請確認這是老師交給你的連結。恢復後，你可以在這個瀏覽器接續原有的錄音與成績，舊瀏覽器將無法繼續登入。",
++              )}
++            </p>
++          ) : (
++            <>
++              <label>
++                {t("Name", "姓名")}
++                <input
++                  required
++                  maxLength={60}
++                  value={name}
++                  onChange={(e) => setName(e.target.value)}
++                  autoComplete="name"
++                />
++              </label>
++              <label>
++                {t("Student ID", "學號")}
++                <input
++                  required
++                  maxLength={60}
++                  value={id}
++                  onChange={(e) => setId(e.target.value)}
++                />
++              </label>
++            </>
++          )}
+           <p className="muted">
+             {t(
+               "Your recording is assessed by AI. Your teacher can review it; other students cannot see it.",
+               "錄音將交給 AI 評測，老師可查看和播放；其他同學看不到你的答案。",
+             )}
+           </p>
+           <button disabled={busy || !info || info.status === "ended"}>
+-            {t("Join class", "加入課堂")}
++            {recovery
++              ? t("Restore login", "恢復登入")
++              : t("Join class", "加入課堂")}
+           </button>
+         </form>
+       ) : (
+         <>
+           <p className="muted">
+             {state?.member.name}
+             {t(
+               `, you have up to ${q?.max_seconds || 10} seconds to speak.`,
+               `，本題最多 ${q?.max_seconds || 10} 秒，說出你的想法。`,
+             )}
+           </p>
+           {q ? (
+@@ -1350,32 +1453,34 @@
+               lang={lang}
+               call={call}
+               response={state?.responses.find(
+                 (r: any) => r.question_id === q.id,
+               )}
+               onRecording={() => setRecordingQuestion(q)}
+               onCaptureFailed={() => setRecordingQuestion(null)}
+               onDiscard={async () => {
+                 try {
+                   await refresh();
+                 } catch {
+                   // Discard already succeeded; do not offer upload retry for it.
+-                  setError(t(
+-                    "Recording discarded; waiting for classroom updates.",
+-                    "錄音已捨棄，課堂狀態暫未更新；請稍候自動更新。",
+-                  ));
++                  setError(
++                    t(
++                      "Recording discarded; waiting for classroom updates.",
++                      "錄音已捨棄，課堂狀態暫未更新；請稍候自動更新。",
++                    ),
++                  );
+                 } finally {
+                   setRecordingQuestion(null);
+                   // Removing sessionStorage alone does not trigger a parent render.
+-                  setState((current: any) => current && ({ ...current }));
++                  setState((current: any) => current && { ...current });
+                 }
+               }}
+               onSubmitted={async () => {
+                 try {
+                   await refresh();
+                 } finally {
+                   // Receipt is final even when the classroom refresh fails.
+                   setRecordingQuestion(null);
+                 }
+               }}
+             />
+           ) : (
+
+
+--- supabase/functions/ten-second/index.ts (before)
++++ supabase/functions/ten-second/index.ts
+@@ -303,24 +303,35 @@
+       if (typeof b.active !== "boolean") throw Error("Invalid status");
+       return reply(
+         check(
+           await db
+             .from("ts_teachers")
+             .update({ active: b.active })
+             .eq("id", str(b.id, 40))
+             .select("id,display_name,active")
+             .single(),
+         ),
+       );
+     }
++    if (action === "issue_member_recovery") {
++      const recovery = crypto.randomUUID().replaceAll("-", "") +
++        crypto.randomUUID().replaceAll("-", "");
++      const issued = check(await db.rpc("ts_issue_member_recovery", {
++        target: str(b.id, 40),
++        teacher: teacherId,
++        recovery: await hash(recovery),
++      }));
++      if (!issued.length) throw Error("無法恢復登入，請確認課堂尚未結束。 / Recovery unavailable; check that the class has not ended.");
++      return reply({ recovery, code: issued[0].code, expiresAt: issued[0].expires_at });
++    }
+     if (action === "delete_class") {
+       const id = str(b.classId, 40);
+       if (!/^[a-f0-9-]{36}$/.test(id)) throw Error("課堂資料不正確");
+       async function collect(prefix: string): Promise<string[]> {
+         const paths: string[] = [];
+         for (let offset = 0; ; offset += 100) {
+           const files = check(
+             await db.storage
+               .from("ten-second-audio")
+               .list(prefix, { limit: 100, offset, sortBy: { column: "name", order: "asc" } }),
+           );
+           for (const f of files) {
+@@ -721,24 +732,45 @@
+         .from("ts_classes")
+         .select("*")
+         .eq("code", str(b.code, 20).toUpperCase())
+         .maybeSingle(),
+     );
+     if (!cls)
+       return reply(
+         { error: "找不到這個課堂，請重新掃描老師的 QR code。" },
+         404,
+       );
+     if (action === "peek")
+       return reply({ title: cls.title, status: cls.status });
++    if (action === "recover_member") {
++      if (cls.status === "ended") throw Error("課堂已結束 / Class has ended");
++      const recovery = str(b.recovery, 64);
++      const token = str(b.token, 100);
++      if (!/^[a-f0-9]{64}$/.test(recovery) || token.length < 32)
++        throw Error("恢復連結無效，請向老師索取新連結。 / Invalid recovery link; ask your teacher for a new one.");
++      const token_hash = await hash(token);
++      const restored = check(await db.rpc("ts_recover_member", {
++        classroom: cls.id,
++        recovery: await hash(recovery),
++        new_token_hash: token_hash,
++      }));
++      if (restored.length) return reply(restored[0]);
++      // A response may be lost after the atomic update. Only the browser already
++      // holding the restored credential may retry successfully.
++      const existing = check(await db.from("ts_members")
++        .select("id,name,student_id").eq("class_id", cls.id)
++        .eq("token_hash", token_hash).maybeSingle());
++      if (existing) return reply(existing);
++      return reply({ error: "恢復連結已失效或已使用，請向老師索取新連結。 / Recovery link expired or used; ask your teacher for a new one." }, 403);
++    }
+     if (action === "join") {
+       if (cls.status === "ended") throw Error("課堂已結束");
+       const token = str(b.token, 100);
+       if (token.length < 32) throw Error("加入資料不完整");
+       const token_hash = await hash(token);
+       const existing = check(
+         await db
+           .from("ts_members")
+           .select("id,name,student_id")
+           .eq("class_id", cls.id)
+           .eq("token_hash", token_hash)
+           .maybeSingle(),
+@@ -746,25 +778,25 @@
+       if (existing) return reply(existing);
+       const member = await db
+         .from("ts_members")
+         .insert({
+           class_id: cls.id,
+           name: str(b.name, 60),
+           student_id: str(b.studentId, 60),
+           token_hash,
+         })
+         .select("id,name,student_id")
+         .single();
+       if (member.error?.code === "23505")
+-        throw Error("此學號已加入，請使用原本的瀏覽器");
++        return reply({ code: "RECOVERY_REQUIRED", error: "此學號已加入。請用原本的瀏覽器，或請老師在名單中按「恢復登入」，取得一次性連結。 / This student ID has already joined. Use the original browser or ask your teacher for a recovery link." }, 409);
+       return reply(check(member));
+     }
+     const member = check(
+       await db
+         .from("ts_members")
+         .select("*")
+         .eq("class_id", cls.id)
+         .eq("token_hash", await hash(str(b.token, 100)))
+         .maybeSingle(),
+     );
+     if (!member)
+       return reply(
+
+
+supabase/functions/ten-second/teacherAccess.ts
+// Every teacher resource action must resolve its class on the server before access.
+// A null teacherId is the original owner's workspace, never a wildcard.
+export const teacherActions = [
+  "classes",
+  "create",
+  "save_question",
+  "class_status",
+  "open_question",
+  "close_question",
+  "dashboard",
+  "summarize",
+  "audio",
+  "retry",
+  "delete_question",
+  "delete_class",
+  "issue_member_recovery",
+];
+export async function canAccessTeacherResource(
+  db: any,
+  action: string,
+  body: any,
+  teacherId: string | null,
+): Promise<boolean> {
+  if (!teacherActions.includes(action)) return false;
+  if (action === "classes" || action === "create") return true;
+  async function row(table: string, id: unknown, columns: string) {
+    if (typeof id !== "string" || !id) return null;
+    const result = await db
+      .from(table)
+      .select(columns)
+      .eq("id", id)
+      .maybeSingle();
+    return result.error ? null : result.data;
+  }
+  let classId: unknown;
+  if (action === "issue_member_recovery") {
+    const member = await row("ts_members", body.id, "class_id");
+    if (!member) return false;
+    classId = member.class_id;
+  } else if (["dashboard", "class_status", "delete_class"].includes(action)) {
+    classId = body.classId;
+  } else if (action === "save_question" && !body.id) {
+    classId = body.classId;
+  } else {
+    let questionId = body.id;
+    if (action === "audio" || action === "retry") {
+      const response = await row("ts_responses", body.id, "question_id");
+      if (!response) return false;
+      questionId = response.question_id;
+    }
+    const question = await row("ts_questions", questionId, "class_id");
+    if (!question) return false;
+    classId = question.class_id;
+    // Editing and opening must not smuggle a question into a different class.
+    if (
+      ["save_question", "open_question"].includes(action) &&
+      body.classId !== classId
+    )
+      return false;
+  }
+  const cls = await row("ts_classes", classId, "teacher_id");
+  return !!cls && cls.teacher_id === teacherId;
+}
+
+
+supabase/migrations/20261211134229_student_recovery.sql
+-- Recovery never deletes a member or changes any response/audio records.
+begin;
+alter table public.ts_members add column if not exists recovery_hash text;
+alter table public.ts_members add column if not exists recovery_expires_at timestamptz;
+
+create or replace function public.ts_issue_member_recovery(
+  target uuid, teacher uuid, recovery text
+) returns table (code text, expires_at timestamptz)
+language sql security invoker set search_path = '' as $$
+  update public.ts_members m
+  set recovery_hash = recovery, recovery_expires_at = now() + interval '15 minutes'
+  from public.ts_classes c
+  where m.id = target and c.id = m.class_id and c.status <> 'ended'
+    and c.teacher_id is not distinct from teacher
+    and recovery ~ '^[a-f0-9]{64}$'
+  returning c.code, m.recovery_expires_at;
+$$;
+
+create or replace function public.ts_recover_member(
+  classroom uuid, recovery text, new_token_hash text
+) returns table (id uuid, name text, student_id text)
+language sql security invoker set search_path = '' as $$
+  -- One conditional UPDATE consumes the link and rotates the browser credential.
+  -- Concurrent requests recheck the predicate after the row lock is acquired.
+  update public.ts_members m
+  set token_hash = new_token_hash, recovery_hash = null, recovery_expires_at = null
+  from public.ts_classes c
+  where m.class_id = classroom and c.id = m.class_id and c.status <> 'ended'
+    and m.recovery_hash = recovery and m.recovery_expires_at > now()
+    and recovery ~ '^[a-f0-9]{64}$' and new_token_hash ~ '^[a-f0-9]{64}$'
+  returning m.id, m.name, m.student_id;
+$$;
+revoke all on function public.ts_issue_member_recovery(uuid,uuid,text) from public,anon,authenticated;
+revoke all on function public.ts_recover_member(uuid,text,text) from public,anon,authenticated;
+grant execute on function public.ts_issue_member_recovery(uuid,uuid,text) to service_role;
+grant execute on function public.ts_recover_member(uuid,text,text) to service_role;
+commit;
+
+
+Teacher authentication gate:
+    const owner =
+      typeof b.owner === "string" &&
+      !!Deno.env.get("INTERACT_OWNER_KEY") &&
+      (await hash(b.owner)) ===
+        (await hash(Deno.env.get("INTERACT_OWNER_KEY")!));
+    const adminActions = [
+      "teachers",
+      "create_teacher",
+      "teacher_status",
+      "teacher_recording_access",
+      "reset_teacher_key",
+    ];
+    let teacherId: string | null = null;
+    let allowLongRecordings = owner;
+    if (adminActions.includes(action) && !owner)
+      return reply(
+        { error: "需要管理員權限 / Administrator access required" },
+        403,
+      );
+    if (teacherActions.includes(action) || action === "teacher_profile") {
+      if (!owner) {
+        const teacher =
+          typeof b.owner === "string" && b.owner.length <= 200
+            ? check(
+                await db
+                  .from("ts_teachers")
+                  .select("id,display_name,allow_long_recordings")
+                  .eq("key_hash", await hash(b.owner))
+                  .eq("active", true)
+                  .maybeSingle(),
+              )
+            : null;
+        if (!teacher) {
+          await new Promise((resolve) => setTimeout(resolve, 1000));
+          return reply(
+            { error: "登入碼無效或已停用 / Invalid or disabled access code" },
+            401,
+          );
+        }
+        teacherId = teacher.id;
+        allowLongRecordings = teacher.allow_long_recordings === true;
+      }
+      if (action === "teacher_profile")
+        return reply({ admin: owner, id: teacherId, allowLongRecordings });
+      if (!(await canAccessTeacherResource(db, action, b, teacherId)))
+        return reply({ error: "無法存取此課堂 / Class unavailable" }, 403);
+    }

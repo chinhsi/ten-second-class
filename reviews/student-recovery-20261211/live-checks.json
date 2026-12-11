@@ -1,0 +1,24 @@
+{
+  "completedAt": "2026-12-11T13:48:17.958Z",
+  "passed": [
+    "invalid teacher denied",
+    "cross-teacher member recovery denied",
+    "incorrect secret denied",
+    "expired secret denied",
+    "original browser works",
+    "duplicate ID offers recovery without creating member",
+    "teacher issues first link",
+    "teacher replaces link",
+    "superseded link denied",
+    "wrong classroom denied",
+    "issuing links does not revoke original browser",
+    "two concurrent browsers: exactly one restores",
+    "replay on other browser denied",
+    "same browser can retry after a lost response",
+    "original browser revoked after restore",
+    "restored browser reads existing state",
+    "saved response IDs and complete results unchanged",
+    "teacher dashboard remains available",
+    "member count unchanged and secrets excluded from dashboard"
+  ]
+}

@@ -13,6 +13,7 @@ export const teacherActions = [
   "retry",
   "delete_question",
   "delete_class",
+  "issue_member_recovery",
 ];
 export async function canAccessTeacherResource(
   db: any,
@@ -32,7 +33,11 @@ export async function canAccessTeacherResource(
     return result.error ? null : result.data;
   }
   let classId: unknown;
-  if (["dashboard", "class_status", "delete_class"].includes(action)) {
+  if (action === "issue_member_recovery") {
+    const member = await row("ts_members", body.id, "class_id");
+    if (!member) return false;
+    classId = member.class_id;
+  } else if (["dashboard", "class_status", "delete_class"].includes(action)) {
     classId = body.classId;
   } else if (action === "save_question" && !body.id) {
     classId = body.classId;
