@@ -31,3 +31,11 @@
 ## 獨立複核限制
 
 Gemini本機AGY帳戶額度用盡（429），沒有收到非空報告，不算獨立複核完成；未重送或改走付費服務。完整狀態與材料SHA見reviews/student-recovery-20261211/REVIEW.md。上述自動驗證不是獨立複核，也不是實體手機／Safari／全班壓測。
+
+## 正式發布與收尾
+
+- 前端功能提交f247e51，Pages workflow 48795906287成功；正式JS `assets/index-D6GWgF_q.js` SHA256 `9d040d9c89e7980fb66028083c07451fa735e1a161b423067a9ffd644cc3f1d2`，與本機dist完全相同。
+- 正式Edge v35，9份檔案與本機逐字相符。共用專案22個函式中只有ten-second變更；LingoAct等其他函式版本與指紋未變，沒有刷新秘密。
+- 正式Chrome以合成教師開課堂、按學生姓名下的恢復按鈕，新的390px瀏覽器成功接回原逐字稿及4/5成績，成功後網址不留恢復碼，重整後仍可讀；所有測試context及headless Chrome已關閉。入口 `node scripts/verify-student-recovery-browser.mjs <private-synthetic-fixture.json>`，結果live-browser.json。第一版腳本使用exact文字比對未包含畫面「引號」，修正驗收選取器後通過；不是產品故障。
+- 合成帳戶及課堂已按精確UUID刪除。原11課堂、141位既有學生、所有題目、194份作答及教師資料的指紋與開工前一致；公開表ACL、RLS與政策指紋亦相同。工作期間另有1位非測試學生新加入，因此全庫學生現142人，該新紀錄保留，不能用全庫筆數不相同判定本次測試未清乾淨。
+- 沒有替截圖中的真實學生發碼、變更登入資格或傳訊；由所屬教師核對身分後從正式介面操作。

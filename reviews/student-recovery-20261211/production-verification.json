@@ -1,0 +1,18 @@
+{
+  "date": "2026-12-11",
+  "functionVersion": 35,
+  "functionSourcesMatchLocal": 9,
+  "totalSharedProjectFunctions": 22,
+  "onlyChangedFunction": "ten-second",
+  "frontendDeploymentRun": 48795906287,
+  "frontendAsset": "assets/index-D6GWgF_q.js",
+  "frontendSha256": "9d040d9c89e7980fb66028083c07451fa735e1a161b423067a9ffd644cc3f1d2",
+  "existingDataFingerprintsUnchanged": ["classes", "original_141_members", "questions", "responses", "teachers", "public_table_access", "policies"],
+  "nonTestMembersJoinedDuringWork": 1,
+  "syntheticClassesRemaining": 0,
+  "syntheticTeachersRemaining": 0,
+  "realMemberRecoveryCredentialsIssued": 0,
+  "actualPhoneTested": false,
+  "safariTested": false,
+  "independentReview": "awaiting_review_AGY_quota_exhausted"
+}

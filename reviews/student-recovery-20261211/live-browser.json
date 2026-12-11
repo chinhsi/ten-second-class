@@ -1,0 +1,16 @@
+{
+  "completedAt": "2026-12-11T13:55:23.852Z",
+  "url": "https://chinhsi.github.io/ten-second-class/",
+  "passed": [
+    "live teacher login and own classroom",
+    "issue link from actual student row",
+    "new browser restores original transcript",
+    "URL secret removed",
+    "390px no overflow",
+    "restored state survives reload",
+    "isolated browser contexts closed"
+  ],
+  "actualPhone": false,
+  "safari": false,
+  "aiCalls": 0
+}
